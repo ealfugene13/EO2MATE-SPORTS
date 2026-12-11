@@ -1,0 +1,77 @@
+import { useEffect, useState } from 'react';
+import type { BasketballRules } from '../lib/basketballRules';
+import { getWorkspace } from '../lib/workspaceData';
+import { supabase } from '../lib/supabase';
+import { getBasketballRuleDefaults, normalizeBasketballRules, ruleBounds, type NumberRuleKey, type BooleanRuleKey, PageTitle, Button, Panel, Pill } from './shared';
+
+type RuleProfileRow={id:string;name:string;rule_settings:BasketballRules;updated_at:string};
+const numberFields:[NumberRuleKey,string][]=[
+  ['periodLengthMinutes','Quarter length (minutes)'],['firstHalfTimeouts','Timeouts · first half (Q1–Q2)'],['secondHalfTimeouts','Timeouts · second half (Q3–Q4)'],
+  ['fourthQuarterTimeoutRestrictionMinutes','Q4 timeout restriction window (minutes)'],['finalTwoMinuteTimeoutMax','Timeouts allowed in restriction window'],['timeoutDurationSeconds','Timeout duration (seconds)'],
+  ['playerFoulLimit','Personal fouls before disqualification'],['teamFoulPenaltyAt','Team foul penalty starts at foul number'],['teamFoulFreeThrows','Free throws at team foul penalty'],['technicalFreeThrows','Free throws for technical foul'],
+  ['ejectionTechnicalLimit','Ejection at technical fouls'],['ejectionUnsportsmanlikeLimit','Ejection at unsportsmanlike fouls'],['ejectionMixedTechnicalLimit','Mixed ejection · technical fouls'],['ejectionMixedUnsportsmanlikeLimit','Mixed ejection · unsportsmanlike fouls'],
+  ['overtimeMinutes','Overtime length (minutes)'],['overtimeTimeouts','Timeouts per team · each overtime'],['clockStopLastMinutes','Clock stops during final minutes'],
+];
+const booleanFields:[BooleanRuleKey,string][]=[['headCoachRequestRequired','Require Head Coach request at scorer’s table'],['carryFourthQuarterFoulsToOvertime','Carry Q4 team fouls into first overtime'],['runningClockEnabled','Use running time'],['clockStopInSecondQuarter','Stop clock in final minutes of Q2'],['clockStopInFourthQuarter','Stop clock in final minutes of Q4']];
+
+export function RuleProfiles(){
+  const [organizationId,setOrganizationId]=useState('');
+  const [role,setRole]=useState('');
+  const [rows,setRows]=useState<RuleProfileRow[]>([]);
+  const [profileId,setProfileId]=useState('');
+  const [name,setName]=useState('');
+  const [rules,setRules]=useState<BasketballRules|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const [error,setError]=useState('');
+  const canManage=role==='OWNER'||role==='ADMIN';
+  async function reload(orgId=organizationId){
+    if(!orgId)return;
+    const {data,error}=await supabase.from('competition_rule_profiles').select('id,name,rule_settings,updated_at').eq('organization_id',orgId).order('name');
+    if(error)throw error;
+    setRows((data??[]) as RuleProfileRow[]);
+  }
+  useEffect(()=>{let alive=true;void getWorkspace().then(async workspace=>{if(!alive)return;setOrganizationId(workspace.id);setRole(String(workspace.role??'').toUpperCase());await reload(workspace.id);}).catch(e=>{if(alive)setError(e instanceof Error?e.message:'Unable to load organization rule profiles.');});return()=>{alive=false;};},[]);
+  const startNew=async()=>{setError('');setMessage('');setProfileId('');setName('');setBusy(true);try{setRules(await getBasketballRuleDefaults());}catch(e){setError(e instanceof Error?e.message:'Unable to load rule defaults.');}finally{setBusy(false);}};
+  const openProfile=(row:RuleProfileRow)=>{setProfileId(row.id);setName(row.name);setRules(normalizeBasketballRules(row.rule_settings));setMessage('');setError('');};
+  const save=async()=>{
+    if(!canManage){setError('Only an organization OWNER or ADMIN can manage reusable rule profiles.');return;}
+    if(!rules||!name.trim()){setError('Enter a profile name and complete the rule settings.');return;}
+    const invalid=(Object.entries(ruleBounds) as [NumberRuleKey,[number,number]][]).find(([key,[min,max]])=>!Number.isInteger(rules[key])||rules[key]<min||rules[key]>max);
+    if(invalid){setError(`${invalid[0]} must be a whole number from ${invalid[1][0]} to ${invalid[1][1]}.`);return;}
+    setBusy(true);setError('');setMessage('');
+    try{
+      const payload={name:name.trim(),sport:'BASKETBALL',rule_settings:rules,updated_at:new Date().toISOString()};
+      if(profileId){const {error}=await supabase.from('competition_rule_profiles').update(payload).eq('id',profileId).eq('organization_id',organizationId);if(error)throw error;}
+      else {const {data,error}=await supabase.from('competition_rule_profiles').insert({...payload,organization_id:organizationId}).select('id').single();if(error)throw error;setProfileId(data.id);}
+      await reload();setMessage('Rule profile saved. It is available to assign to competitions.');
+    }catch(e){setError(e instanceof Error?e.message:'Unable to save this rule profile.');}
+    finally{setBusy(false);}
+  };
+  const remove=async()=>{
+    if(!profileId||!canManage)return;
+    if(!window.confirm('Delete this rule profile? Competitions already using it keep their saved rule snapshot.'))return;
+    setBusy(true);setError('');setMessage('');
+    try{const {error}=await supabase.from('competition_rule_profiles').delete().eq('id',profileId).eq('organization_id',organizationId);if(error)throw error;setRows(current=>current.filter(row=>row.id!==profileId));setProfileId('');setName('');setRules(null);setMessage('Rule profile deleted. Existing competitions retain their saved rules.');}
+    catch(e){setError(e instanceof Error?e.message:'Unable to delete this rule profile.');}
+    finally{setBusy(false);}
+  };
+  const changeNumber=(key:NumberRuleKey,label:string)=><label>{label}<input type="number" min={ruleBounds[key][0]} max={ruleBounds[key][1]} step="1" value={rules?.[key]??''} disabled={!canManage||!rules} onChange={e=>setRules(current=>current?({...current,[key]:Number(e.target.value)}):current)}/></label>;
+  return <>
+    <PageTitle eyebrow="COMPETITION SETUP" title="Reusable rules" subtitle="Create basketball rule profiles once, then assign the same profile to multiple competitions." action={<Button onClick={()=>void startNew()} disabled={!canManage||busy}>New rule profile</Button>}/>
+    {error&&<div className="form-error" role="alert">{error}</div>}{message&&<div className="success-banner" role="status">{message}</div>}
+    <div className="form-layout"><div className="form-main">
+      <Panel title={profileId?'Edit rule profile':'Create rule profile'} action={rules?<Pill tone="soft-blue">Basketball</Pill>:undefined}>
+        {!rules?<div className="empty-state">Choose a saved profile or create a new one.</div>:<>
+          <div className="field-grid"><label>Profile name<input maxLength={100} value={name} disabled={!canManage||busy} onChange={e=>setName(e.target.value)} placeholder="e.g. Pineda 4×10 League Rules"/></label><label>Sport<input value="Basketball" readOnly/></label></div>
+          <h3>Periods and overtime</h3><div className="field-grid">{changeNumber('periodLengthMinutes','Quarter length (minutes)')}{changeNumber('overtimeMinutes','Overtime length (minutes)')}{changeNumber('overtimeTimeouts','Timeouts per team · each overtime')}</div>
+          <h3>Timeouts</h3><div className="field-grid">{changeNumber('firstHalfTimeouts','Timeouts · first half (Q1–Q2)')}{changeNumber('secondHalfTimeouts','Timeouts · second half (Q3–Q4)')}{changeNumber('fourthQuarterTimeoutRestrictionMinutes','Q4 timeout restriction window (minutes)')}{changeNumber('finalTwoMinuteTimeoutMax','Timeouts allowed in restriction window')}{changeNumber('timeoutDurationSeconds','Timeout duration (seconds)')}</div>
+          <div className="field-grid">{booleanFields.slice(0,1).map(([key,label])=><label className="rule-toggle" key={key}><span>{label}</span><input type="checkbox" checked={rules[key]} disabled={!canManage||busy} onChange={e=>setRules(current=>current?({...current,[key]:e.target.checked}):current)}/></label>)}</div>
+          <h3>Fouls and ejections</h3><div className="field-grid">{numberFields.slice(6,14).map(([key,label])=>changeNumber(key,label))}</div>
+          <h3>Game clock</h3><div className="field-grid">{changeNumber('clockStopLastMinutes','Clock stops during final minutes')}{booleanFields.slice(1).map(([key,label])=><label className="rule-toggle" key={key}><span>{label}</span><input type="checkbox" checked={rules[key]} disabled={!canManage||busy} onChange={e=>setRules(current=>current?({...current,[key]:e.target.checked}):current)}/></label>)}</div>
+          <div className="table-actions"><Button variant="primary" onClick={()=>void save()} disabled={!canManage||busy}>{busy?'Saving…':'Save rule profile'}</Button>{profileId&&<Button onClick={()=>void remove()} disabled={!canManage||busy}>Delete profile</Button>}</div>
+        </>}
+      </Panel>
+    </div><aside className="side-summary"><Panel title="Saved profiles" action={<Pill>{rows.length}</Pill>}>{rows.length?rows.map(row=><button key={row.id} className="text-link full-link" onClick={()=>openProfile(row)}><span>{row.name}</span></button>):<p className="muted">No reusable rule profiles yet.</p>}<p className="rule-help">Profiles are organization-scoped. OWNER/ADMIN can create or edit them; assigned competitions keep their own rule snapshot.</p></Panel></aside></div>
+  </>;
+}

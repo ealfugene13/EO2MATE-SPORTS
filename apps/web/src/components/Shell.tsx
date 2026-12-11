@@ -10,6 +10,7 @@ const navigation = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/league', label: 'League', icon: Trophy },
   { to: '/competition', label: 'Competition', icon: CalendarDays },
+  { to: '/rules', label: 'Rules', icon: Settings2 },
   { to: '/teams', label: 'Team', icon: Users },
   { to: '/players', label: 'Player', icon: UserRound },
   { to: '/games', label: 'Games', icon: ShieldCheck },

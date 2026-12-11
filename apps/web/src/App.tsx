@@ -4,6 +4,7 @@ import Login from './pages/Login';
 import Shell from './components/Shell';
 import PublicShell from './components/PublicShell';
 import { SupportAdmin } from './pages/SupportAdmin';
+import { RuleProfiles } from './pages/RuleProfiles';
 import { configured, supabase } from './lib/supabase';
 import { getWorkspace } from './lib/workspaceData';
 import ViewerPortal, { type Tab } from './pages/ViewerPortal';
@@ -47,6 +48,7 @@ export default function App() {
       <Route path="organization" element={<PageGate signedIn={signedIn} tab="Organization" staff={<GenericPage name="Organization setup"/>}/>} />
       <Route path="workflow" element={signedIn?<LeagueWorkflow/>:<Navigate to="/login" replace/>} />
       <Route path="competition" element={<PageGate signedIn={signedIn} tab="Competition" staff={<Competition/>}/>} />
+      <Route path="rules" element={signedIn?<RuleProfiles/>:<Navigate to="/login" replace/>} />
       <Route path="teams" element={<PageGate signedIn={signedIn} tab="Team" staff={<Teams/>}/>} />
       <Route path="players" element={<PageGate signedIn={signedIn} tab="Player" staff={<Players/>}/>} />
       <Route path="registrations" element={signedIn?<Registrations/>:<Navigate to="/login" replace/>} />
