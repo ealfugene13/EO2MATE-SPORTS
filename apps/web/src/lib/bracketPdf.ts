@@ -1,4 +1,4 @@
-type PdfMatch={id:string;round_no:number;slot_no:number;home_team_id:string|null;away_team_id:string|null;game_id?:string|null;status:string;stage_code?:string};
+type PdfMatch={id:string;round_no:number;slot_no:number;home_team_id:string|null;away_team_id:string|null;game_id?:string|null;status:string;stage_code?:string;group_no?:number|null};
 type PdfGame={id:string;home_score:number;away_score:number;status:string};
 type PdfStanding={teamId:string;name:string;wins:number;losses:number;pointsFor:number;pointsAgainst:number};
 type PdfGroup={groupNo:number;rows:PdfStanding[]};
@@ -126,7 +126,7 @@ export function downloadFullBracketPdf({competitionName,matches,games,teamNames,
       const center=matchCenter(match,index,roundMatches.length);
       const cardTop=center-cardHeight/2;
       rect(x,cardTop,columnWidth,cardHeight,true);
-      txt(x+8,cardTop+7,`MATCH ${match.slot_no}`,7,true);
+      txt(x+8,cardTop+7,match.stage_code==='GROUP'?`GROUP ${match.group_no??'-'} · MATCH ${match.slot_no}`:`MATCH ${match.slot_no}`,7,true);
       const home=match.home_team_id?teamNames[match.home_team_id]??'Team TBD':'To be decided';
       const away=match.away_team_id?teamNames[match.away_team_id]??'Team TBD':'To be decided';
       const game=match.game_id?gameById.get(match.game_id):undefined;
