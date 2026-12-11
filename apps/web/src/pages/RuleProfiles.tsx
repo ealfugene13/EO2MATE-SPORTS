@@ -6,7 +6,8 @@ import { getBasketballRuleDefaults, normalizeBasketballRules, ruleBounds, type N
 
 type CompetitionFormat='ROUND_ROBIN_SINGLE'|'ROUND_ROBIN_DOUBLE'|'SINGLE_ELIMINATION'|'GROUP_BRACKET';
 type GameFormat='BASKETBALL_5V5';
-type RuleProfileRow={id:string;name:string;competition_format:CompetitionFormat;game_format:GameFormat;rule_settings:BasketballRules;updated_at:string};
+type RuleSettings=BasketballRules&{groupCount?:number;qualifiersPerGroup?:number};
+type RuleProfileRow={id:string;name:string;competition_format:CompetitionFormat;game_format:GameFormat;rule_settings:RuleSettings;updated_at:string};
 const numberFields:[NumberRuleKey,string][]=[
   ['periodLengthMinutes','Quarter length (minutes)'],['firstHalfTimeouts','Timeouts · first half (Q1–Q2)'],['secondHalfTimeouts','Timeouts · second half (Q3–Q4)'],
   ['fourthQuarterTimeoutRestrictionMinutes','Q4 timeout restriction window (minutes)'],['finalTwoMinuteTimeoutMax','Timeouts allowed in restriction window'],['timeoutDurationSeconds','Timeout duration (seconds)'],
@@ -24,6 +25,8 @@ export function RuleProfiles({onProfileSaved}:{onProfileSaved?:()=>void}={}){
   const [name,setName]=useState('');
   const [competitionFormat,setCompetitionFormat]=useState<CompetitionFormat>('ROUND_ROBIN_SINGLE');
   const [gameFormat,setGameFormat]=useState<GameFormat>('BASKETBALL_5V5');
+  const [groupCount,setGroupCount]=useState(2);
+  const [qualifiersPerGroup,setQualifiersPerGroup]=useState(2);
   const [rules,setRules]=useState<BasketballRules|null>(null);
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState('');
@@ -36,16 +39,18 @@ export function RuleProfiles({onProfileSaved}:{onProfileSaved?:()=>void}={}){
     setRows((data??[]) as RuleProfileRow[]);
   }
   useEffect(()=>{let alive=true;void getWorkspace().then(async workspace=>{if(!alive)return;setOrganizationId(workspace.id);setRole(String(workspace.role??'').toUpperCase());await reload(workspace.id);}).catch(e=>{if(alive)setError(e instanceof Error?e.message:'Unable to load organization rule profiles.');});return()=>{alive=false;};},[]);
-  const startNew=async()=>{setError('');setMessage('');setProfileId('');setName('');setCompetitionFormat('ROUND_ROBIN_SINGLE');setGameFormat('BASKETBALL_5V5');setBusy(true);try{setRules(await getBasketballRuleDefaults());}catch(e){setError(e instanceof Error?e.message:'Unable to load rule defaults.');}finally{setBusy(false);}};
-  const openProfile=(row:RuleProfileRow)=>{setProfileId(row.id);setName(row.name);setCompetitionFormat(row.competition_format);setGameFormat(row.game_format);setRules(normalizeBasketballRules(row.rule_settings));setMessage('');setError('');};
+  const startNew=async()=>{setError('');setMessage('');setProfileId('');setName('');setCompetitionFormat('ROUND_ROBIN_SINGLE');setGameFormat('BASKETBALL_5V5');setGroupCount(2);setQualifiersPerGroup(2);setBusy(true);try{setRules(await getBasketballRuleDefaults());}catch(e){setError(e instanceof Error?e.message:'Unable to load rule defaults.');}finally{setBusy(false);}};
+  const openProfile=(row:RuleProfileRow)=>{setProfileId(row.id);setName(row.name);setCompetitionFormat(row.competition_format);setGameFormat(row.game_format);setGroupCount(row.rule_settings.groupCount??2);setQualifiersPerGroup(row.rule_settings.qualifiersPerGroup??2);setRules(normalizeBasketballRules(row.rule_settings));setMessage('');setError('');};
   const save=async()=>{
     if(!canManage){setError('Only an organization OWNER or ADMIN can manage reusable rule profiles.');return;}
     if(!rules||!name.trim()){setError('Enter a profile name and complete the rule settings.');return;}
     const invalid=(Object.entries(ruleBounds) as [NumberRuleKey,[number,number]][]).find(([key,[min,max]])=>!Number.isInteger(rules[key])||rules[key]<min||rules[key]>max);
     if(invalid){setError(`${invalid[0]} must be a whole number from ${invalid[1][0]} to ${invalid[1][1]}.`);return;}
+    if(competitionFormat==='GROUP_BRACKET'&&(!Number.isInteger(groupCount)||groupCount<2||groupCount>16||![1,2].includes(qualifiersPerGroup)||(groupCount*qualifiersPerGroup&(groupCount*qualifiersPerGroup-1))!==0)){setError('Choose 2–16 groups and 1 or 2 qualifiers per group. The total qualifiers must form a power-of-two knockout bracket.');return;}
     setBusy(true);setError('');setMessage('');
     try{
-      const payload={name:name.trim(),sport:'BASKETBALL',competition_format:competitionFormat,game_format:gameFormat,rule_settings:rules,updated_at:new Date().toISOString()};
+      const profileRules:RuleSettings=competitionFormat==='GROUP_BRACKET'?{...rules,groupCount,qualifiersPerGroup}:rules;
+      const payload={name:name.trim(),sport:'BASKETBALL',competition_format:competitionFormat,game_format:gameFormat,rule_settings:profileRules,updated_at:new Date().toISOString()};
       if(profileId){const {error}=await supabase.from('competition_rule_profiles').update(payload).eq('id',profileId).eq('organization_id',organizationId);if(error)throw error;}
       else {const {data,error}=await supabase.from('competition_rule_profiles').insert({...payload,organization_id:organizationId}).select('id').single();if(error)throw error;setProfileId(data.id);}
       await reload();setMessage('Rule profile saved. It is available to assign to competitions.');onProfileSaved?.();
@@ -62,12 +67,12 @@ export function RuleProfiles({onProfileSaved}:{onProfileSaved?:()=>void}={}){
   };
   const changeNumber=(key:NumberRuleKey,label:string)=><label>{label}<input type="number" min={ruleBounds[key][0]} max={ruleBounds[key][1]} step="1" value={rules?.[key]??''} disabled={!canManage||!rules} onChange={e=>setRules(current=>current?({...current,[key]:Number(e.target.value)}):current)}/></label>;
   return <>
-    <PageTitle eyebrow="COMPETITION SETUP · PREREQUISITE" title="Rules setup" subtitle="Set the competition format, game format, and basketball rules first. Save a profile to reuse it on competitions." action={<Button onClick={()=>void startNew()} disabled={!canManage||busy}>New rule profile</Button>}/>
+    <PageTitle eyebrow="COMPETITION SETUP · PREREQUISITE" title="Rules setup" subtitle="Set the competition format, game format, bracket group settings, and basketball rules first. Save a profile to reuse it on competitions." action={<Button onClick={()=>void startNew()} disabled={!canManage||busy}>New rule profile</Button>}/>
     {error&&<div className="form-error" role="alert">{error}</div>}{message&&<div className="success-banner" role="status">{message}</div>}
     <div className="form-layout"><div className="form-main">
       <Panel title={profileId?'Edit rule profile':'Create rule profile'} action={rules?<Pill tone="soft-blue">Basketball</Pill>:undefined}>
         {!rules?<div className="empty-state">Choose a saved profile or create a new one.</div>:<>
-          <div className="field-grid"><label>Profile name<input maxLength={100} value={name} disabled={!canManage||busy} onChange={e=>setName(e.target.value)} placeholder="e.g. Pineda 4×10 Group Bracket Rules"/></label><label>Sport<input value="Basketball" readOnly/></label><label>Competition format<select value={competitionFormat} disabled={!canManage||busy} onChange={e=>setCompetitionFormat(e.target.value as CompetitionFormat)}><option value="ROUND_ROBIN_SINGLE">Round robin · single</option><option value="ROUND_ROBIN_DOUBLE">Round robin · double</option><option value="SINGLE_ELIMINATION">Bracket · single elimination</option><option value="GROUP_BRACKET">Group stage + knockout bracket</option></select></label><label>Game format<select value={gameFormat} disabled={!canManage||busy} onChange={e=>setGameFormat(e.target.value as GameFormat)}><option value="BASKETBALL_5V5">Basketball · 5 on 5</option></select></label></div>
+          <div className="field-grid"><label>Profile name<input maxLength={100} value={name} disabled={!canManage||busy} onChange={e=>setName(e.target.value)} placeholder="e.g. Pineda 4×10 Group Bracket Rules"/></label><label>Sport<input value="Basketball" readOnly/></label><label>Competition format<select value={competitionFormat} disabled={!canManage||busy} onChange={e=>setCompetitionFormat(e.target.value as CompetitionFormat)}><option value="ROUND_ROBIN_SINGLE">Round robin · single</option><option value="ROUND_ROBIN_DOUBLE">Round robin · double</option><option value="SINGLE_ELIMINATION">Bracket · single elimination</option><option value="GROUP_BRACKET">Group stage + knockout bracket</option></select></label><label>Game format<select value={gameFormat} disabled={!canManage||busy} onChange={e=>setGameFormat(e.target.value as GameFormat)}><option value="BASKETBALL_5V5">Basketball · 5 on 5</option></select></label>{competitionFormat==='GROUP_BRACKET'&&<><label>Number of groups<input type="number" min="2" max="16" step="1" value={groupCount} disabled={!canManage||busy} onChange={e=>setGroupCount(Number(e.target.value))}/></label><label>Qualifiers per group<select value={qualifiersPerGroup} disabled={!canManage||busy} onChange={e=>setQualifiersPerGroup(Number(e.target.value))}><option value={1}>Top 1</option><option value={2}>Top 2</option></select></label></>}</div>
           <h3>Periods and overtime</h3><div className="field-grid">{changeNumber('periodLengthMinutes','Quarter length (minutes)')}{changeNumber('overtimeMinutes','Overtime length (minutes)')}{changeNumber('overtimeTimeouts','Timeouts per team · each overtime')}</div>
           <h3>Timeouts</h3><div className="field-grid">{changeNumber('firstHalfTimeouts','Timeouts · first half (Q1–Q2)')}{changeNumber('secondHalfTimeouts','Timeouts · second half (Q3–Q4)')}{changeNumber('fourthQuarterTimeoutRestrictionMinutes','Q4 timeout restriction window (minutes)')}{changeNumber('finalTwoMinuteTimeoutMax','Timeouts allowed in restriction window')}{changeNumber('timeoutDurationSeconds','Timeout duration (seconds)')}</div>
           <div className="field-grid">{booleanFields.slice(0,1).map(([key,label])=><label className="rule-toggle" key={key}><span>{label}</span><input type="checkbox" checked={rules[key]} disabled={!canManage||busy} onChange={e=>setRules(current=>current?({...current,[key]:e.target.checked}):current)}/></label>)}</div>
