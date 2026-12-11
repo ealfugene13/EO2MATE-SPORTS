@@ -1,7 +1,8 @@
 import { Link, NavLink, Outlet, useLocation, useSearchParams } from 'react-router-dom';
-import { Activity, CalendarDays, LogIn, Menu, Trophy, UserRound, Users, Building2, HeartPulse } from 'lucide-react';
+import { Activity, CalendarDays, LogIn, Menu, Trophy, UserRound, Users, Building2, HeartPulse, LayoutDashboard } from 'lucide-react';
 
 const publicNavigation = [
+  { to: '/public/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/public/organization', label: 'Organization', icon: Building2 },
   { to: '/public/league', label: 'League', icon: Trophy },
   { to: '/public/competition', label: 'Competition', icon: CalendarDays },
@@ -28,8 +29,8 @@ export default function PublicShell() {
   if (gameId) carried.set('game_id', gameId);
   const suffix = carried.toString() ? `?${carried.toString()}` : '';
   const organizationHome = organization
-    ? `/public/organization?organization=${encodeURIComponent(organization)}`
-    : organizationId ? `/public/organization?organization_id=${encodeURIComponent(organizationId)}` : '/public/organization';
+    ? `/public/dashboard?organization=${encodeURIComponent(organization)}`
+    : organizationId ? `/public/dashboard?organization_id=${encodeURIComponent(organizationId)}` : '/public/dashboard';
   const current = publicNavigation.find(item => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`));
   return <div className="app-shell public-app-shell">
     <aside className="sidebar">
@@ -38,7 +39,7 @@ export default function PublicShell() {
       <nav className="side-nav" aria-label="Public pages"><div className="nav-group">{publicNavigation.map(item=><NavLink to={`${item.to}${suffix}`} key={item.to} className={({isActive})=>`nav-link ${isActive?'active':''}`}><item.icon size={17}/><span>{item.label}</span></NavLink>)}</div></nav>
     </aside>
     <main className="workspace">
-      <header className="topbar public-topbar"><div className="breadcrumbs"><span>EO2MATE SPORTS</span><i>/</i><b>{current?.label??'Organizations'}</b></div><div className="topbar-actions"><Link className="button primary public-login-button" to="/login"><LogIn size={15}/> Login</Link></div></header>
+      <header className="topbar public-topbar"><div className="breadcrumbs"><span>EO2MATE SPORTS</span><i>/</i><b>{current?.label??'Dashboard'}</b></div><div className="topbar-actions"><Link className="button primary public-login-button" to="/login"><LogIn size={15}/> Login</Link></div></header>
       <div className="page-content public-page-content"><Outlet/></div>
       <footer className="workspace-footer"><span>EO2MATE SPORTS <b>·</b> Public pages</span><span>Organization, league, and game information</span></footer>
     </main>

@@ -28,7 +28,8 @@ export default function App() {
     <Route path="/viewer" element={<Navigate to="/" replace/>} />
     <Route path="/viewer/:slug" element={<LegacyViewerRedirect/>} />
     <Route path="/public" element={<PublicShell/>}>
-      <Route index element={<Navigate to="/public/organization" replace/>}/>
+      <Route index element={<Navigate to="/public/dashboard" replace/>}/>
+      <Route path="dashboard" element={<ViewerPortal section="Dashboard" embedded/>}/>
       <Route path="organization" element={<ViewerPortal section="Organization" embedded/>}/>
       <Route path="league" element={<ViewerPortal section="League" embedded/>}/>
       <Route path="competition" element={<ViewerPortal section="Competition" embedded/>}/>
@@ -42,7 +43,7 @@ export default function App() {
     <Route path="/support" element={sessionReady ? (configured&&!signedIn ? <Navigate to="/login" replace/> : <SupportRoute />) : <div className="empty-state">Checking sign-in…</div>} />
     <Route path="/public/live" element={sessionReady ? (configured&&!signedIn ? <Navigate to="/login" replace/> : <main className="workspace public-workspace"><div className="page-content"><PublicLive /></div></main>) : <div className="empty-state">Checking sign-in…</div>} />
     <Route path="/" element={sessionReady ? (signedIn?<WorkspaceRoute/>:<PublicShell/>) : <div className="empty-state">Loading EO2MATE Sports…</div>}>
-      <Route index element={<PageGate signedIn={signedIn} tab="Organization" staff={<Dashboard/>}/>} />
+      <Route index element={<PageGate signedIn={signedIn} tab="Dashboard" staff={<Dashboard/>}/>} />
       <Route path="league" element={<PageGate signedIn={signedIn} tab="League" staff={<League/>}/>} />
       <Route path="setup" element={signedIn?<Setup/>:<Navigate to="/login" replace/>} />
       <Route path="organization" element={<PageGate signedIn={signedIn} tab="Organization" staff={<GenericPage name="Organization setup"/>}/>} />
@@ -75,7 +76,7 @@ function PageGate({signedIn,tab,staff}:{signedIn:boolean;tab:Tab;staff:ReactNode
 function LegacyViewerRedirect(){
   const { pathname } = useLocation();
   const slug = decodeURIComponent(pathname.split('/').filter(Boolean).pop()??'');
-  return <Navigate to={`/public/organization?organization=${encodeURIComponent(slug)}`} replace/>;
+  return <Navigate to={`/public/dashboard?organization=${encodeURIComponent(slug)}`} replace/>;
 }
 
 function PublicGamesRedirect(){
@@ -97,7 +98,7 @@ function WorkspaceRoute() {
     return () => { active = false; };
   }, []);
   if (decision === 'checking') return <div className="empty-state">Checking organization access…</div>;
-  if (decision === 'viewer') return <Navigate to={`/public/organization?organization_id=${encodeURIComponent(organizationId)}`} replace />;
+  if (decision === 'viewer') return <Navigate to={`/public/dashboard?organization_id=${encodeURIComponent(organizationId)}`} replace />;
   return <Shell />;
 }
 
@@ -112,6 +113,6 @@ function SupportRoute() {
     return () => { active = false; };
   }, []);
   if (checking) return <div className="empty-state">Checking access…</div>;
-  if (viewerOrg) return <Navigate to={`/public/organization?organization_id=${encodeURIComponent(viewerOrg)}`} replace />;
+  if (viewerOrg) return <Navigate to={`/public/dashboard?organization_id=${encodeURIComponent(viewerOrg)}`} replace />;
   return <SupportAdmin />;
 }
