@@ -2,7 +2,7 @@ type PdfMatch={id:string;round_no:number;slot_no:number;home_team_id:string|null
 type PdfGame={id:string;home_score:number;away_score:number;status:string};
 type PdfStanding={teamId:string;name:string;wins:number;losses:number;pointsFor:number;pointsAgainst:number};
 type PdfGroup={groupNo:number;rows:PdfStanding[]};
-type BracketPdfInput={competitionName:string;matches:PdfMatch[];games:PdfGame[];teamNames:Record<string,string>;groupStandings:PdfGroup[]};
+type BracketPdfInput={competitionName:string;matches:PdfMatch[];games:PdfGame[];teamNames:Record<string,string>;groupStandings:PdfGroup[];qualifiersPerGroup?:number};
 type PdfPage={width:number;height:number;content:string};
 
 const printable=(value:string)=>value.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7e]/g,'?');
@@ -38,7 +38,7 @@ function pageTools(height:number){
   return {txt,rect,line,get content(){return content;}};
 }
 
-export function downloadFullBracketPdf({competitionName,matches,games,teamNames,groupStandings}:BracketPdfInput){
+export function downloadFullBracketPdf({competitionName,matches,games,teamNames,groupStandings,qualifiersPerGroup=1}:BracketPdfInput){
   if(!matches.length)return;
   const pages:PdfPage[]=[];const margin=36;const pageWidth=842;
   const gameById=new Map(games.map(game=>[game.id,game]));
@@ -93,6 +93,12 @@ export function downloadFullBracketPdf({competitionName,matches,games,teamNames,
         centers.set(round,next);
       }
     }
+    const matchCenterY=(match:PdfMatch)=>{
+      if(match.stage_code!=='GROUP')return centers.get(match.round_no)?.get(match.slot_no)??graphTop;
+      const roundMatches=matches.filter(item=>item.round_no===match.round_no).sort((a,b)=>a.slot_no-b.slot_no);
+      const index=roundMatches.findIndex(item=>item.id===match.id);
+      return graphTop+(index+0.5)*(usableHeight/Math.max(1,roundMatches.length));
+    };
     // Draw advancement lines before cards so connectors stay behind match details.
     for(let index=0;index<pageKnockoutRounds.length-1;index++){
       const fromRound=pageKnockoutRounds[index];const toRound=pageKnockoutRounds[index+1];
@@ -104,12 +110,47 @@ export function downloadFullBracketPdf({competitionName,matches,games,teamNames,
         tools.line(fromX,fromY,middle,fromY);tools.line(middle,fromY,middle,toY);tools.line(middle,toY,toX,toY);
       }
     }
+    // Group results advance by standings, so connect each group's final-stage card cluster
+    // to the exact first-round knockout side assigned by the competition rules.
+    const firstKnockoutRound=knockoutRounds[0];
+    if(firstKnockoutRound!==undefined&&pageRounds.includes(firstKnockoutRound)){
+      const groupNumbers=[...new Set(matches.filter(match=>match.stage_code==='GROUP'&&pageRounds.includes(match.round_no)).map(match=>match.group_no).filter((value):value is number=>typeof value==='number'))].sort((a,b)=>a-b);
+      for(const groupNo of groupNumbers){
+        const groupMatches=matches.filter(match=>match.stage_code==='GROUP'&&match.group_no===groupNo);
+        const sourceRound=Math.max(...groupMatches.map(match=>match.round_no));
+        if(!pageRounds.includes(sourceRound))continue;
+        const sourceMatches=groupMatches.filter(match=>match.round_no===sourceRound);
+        const sourceYs=sourceMatches.map(matchCenterY);
+        const sourceY=sourceYs.reduce((sum,y)=>sum+y,0)/sourceYs.length;
+        const sourceX=columnX(sourceRound)+columnWidth;
+        const mappedTargets: {slot:number;side:'home'|'away'}[]=qualifiersPerGroup===1
+          ? [{slot:Math.ceil(groupNo/2),side:groupNo%2===1?'home':'away'}]
+          : (()=>{const pair=Math.floor((groupNo-1)/2);return groupNo%2===1?[{slot:pair*2+1,side:'home' as const},{slot:pair*2+2,side:'away' as const}]:[{slot:pair*2+2,side:'home' as const},{slot:pair*2+1,side:'away' as const}];})();
+        for(const mapped of mappedTargets){
+          const target=matches.find(match=>match.stage_code!=='GROUP'&&match.round_no===firstKnockoutRound&&match.slot_no===mapped.slot);
+          if(!target)continue;
+          const targetCenter=matchCenterY(target);
+          const targetY=targetCenter-cardHeight/2+(mapped.side==='home'?25:44);
+          const targetX=columnX(firstKnockoutRound);
+          const middle=(sourceX+targetX)/2;
+          if(sourceYs.length>1){
+            sourceYs.forEach(y=>tools.line(sourceX,y,middle,y));
+            tools.line(middle,Math.min(...sourceYs),middle,Math.max(...sourceYs));
+            tools.line(middle,sourceY,middle,targetY);
+          }else{
+            tools.line(sourceX,sourceY,middle,sourceY);
+            tools.line(middle,sourceY,middle,targetY);
+          }
+          tools.line(middle,targetY,targetX,targetY);
+        }
+      }
+    }
     pageRounds.forEach((round,roundIndex)=>{
       const x=columnX(round);const roundMatches=matches.filter(match=>match.round_no===round).sort((a,b)=>a.slot_no-b.slot_no);
       const groupStage=roundMatches.some(match=>match.stage_code==='GROUP');const roundName=groupStage?`Group stage - Round ${round}`:round===roundNumbers[roundNumbers.length-1]?'Championship':round===roundNumbers[roundNumbers.length-2]?'Semifinals':round===roundNumbers[roundNumbers.length-3]?'Quarterfinals':`Round ${round}`;
       tools.txt(x,margin+47,`ROUND ${round}`,8,true);tools.txt(x,margin+61,truncate(roundName,32),11,true);tools.txt(x,margin+77,`${roundMatches.length} ${roundMatches.length===1?'match':'matches'}`,8);
       roundMatches.forEach((match,index)=>{
-        const y=match.stage_code==='GROUP'?graphTop+(index+0.5)*(usableHeight/Math.max(1,roundMatches.length)):centers.get(round)?.get(match.slot_no)??graphTop+(index+0.5)*(usableHeight/Math.max(1,roundMatches.length));
+        const y=matchCenterY(match);
         const cardTop=y-cardHeight/2;tools.rect(x,cardTop,columnWidth,cardHeight);
         const game=match.game_id?gameById.get(match.game_id):undefined;
         const status=game?.status??match.status??'PENDING';
