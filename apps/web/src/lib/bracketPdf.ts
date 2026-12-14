@@ -32,7 +32,7 @@ function makePdf(pages:PdfPage[]):Blob{
 
 function pageTools(height:number){
   let content='';
-  const txt=(x:number,top:number,value:string,size=9,bold=false)=>{content+=`BT /${bold?'F2':'F1'} ${size} Tf 1 0 0 1 ${x.toFixed(2)} ${(height-top-size).toFixed(2)} Tm (${pdfText(value)}) Tj ET\n`;};
+  const txt=(x:number,top:number,value:string,size=9,bold=false)=>{content+=`0 0 0 rg BT /${bold?'F2':'F1'} ${size} Tf 1 0 0 1 ${x.toFixed(2)} ${(height-top-size).toFixed(2)} Tm (${pdfText(value)}) Tj ET\n`;};
   const rect=(x:number,top:number,w:number,h:number,fill=true)=>{content+=`0.82 0.87 0.92 RG ${fill?'0.99 0.995 1 rg':'0.2 0.25 0.32 RG'} 0.8 w ${x.toFixed(2)} ${(height-top-h).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re ${fill?'B':'S'}\n`;};
   const line=(x1:number,t1:number,x2:number,t2:number)=>{content+=`0.48 0.59 0.71 RG 1.4 w ${x1.toFixed(2)} ${(height-t1).toFixed(2)} m ${x2.toFixed(2)} ${(height-t2).toFixed(2)} l S\n`;};
   return {txt,rect,line,get content(){return content;}};
