@@ -68,8 +68,8 @@ export function Competition() {
   const [selectedPlayers,setSelectedPlayers]=useState<string[]>([]);
   const [removeTeamTarget,setRemoveTeamTarget]=useState<string|null>(null);
   const [registrationNotice,setRegistrationNotice]=useState('');
-  type BulkRosterRow={team_name:string;player_name:string;jersey_number:string;position:string};
-  const [bulkRows,setBulkRows]=useState<BulkRosterRow[]>([{team_name:'',player_name:'',jersey_number:'',position:''}]); const [bulkBusy,setBulkBusy]=useState(false);
+  type BulkRosterRow={team_name:string;team_code:string;player_name:string;jersey_number:string;position:string};
+  const [bulkRows,setBulkRows]=useState<BulkRosterRow[]>([{team_name:'',team_code:'',player_name:'',jersey_number:'',position:''}]); const [bulkBusy,setBulkBusy]=useState(false);
   const [startConfirmation,setStartConfirmation]=useState(false);
   const [fixtureView,setFixtureView]=useState<'Bracket'|'Match list'>('Bracket');
   const [registrationTab,setRegistrationTab]=useState<'Competition details'|'Registration'|'Fixtures & bracket'|'Games'>('Competition details');
@@ -334,11 +334,11 @@ export function Competition() {
     try{
       const lines=(await file.text()).replace(/^\uFEFF/,'').trim().split(/\r?\n/).filter(line=>line.trim());
       const parsed=lines.map((line,index)=>{try{return parseBulkCsvLine(line);}catch{throw new Error(`CSV line ${index+1}: invalid quoting.`);}});
-      const header=['team_name','player_name','jersey_number','position'];
+      const header=['team_name','team_code','player_name','jersey_number','position'];
       if(parsed[0]?.map(value=>value.toLowerCase()).join(',')!==header.join(','))throw new Error(`CSV header must be: ${header.join(',')}`);
-      const rows=parsed.slice(1).map((row,index)=>{if(row.length!==4)throw new Error(`CSV line ${index+2}: expected four columns.`);return {team_name:row[0],player_name:row[1],jersey_number:row[2],position:row[3].toUpperCase()};}).filter(row=>Object.values(row).some(value=>value.trim()));
-      setBulkRows(rows.length?rows:[{team_name:'',player_name:'',jersey_number:'',position:''}]);
-    }catch(error){setBulkRows([{team_name:'',player_name:'',jersey_number:'',position:''}]);setRulesError(error instanceof Error?error.message:'Unable to read the selected CSV file.');}
+      const rows=parsed.slice(1).map((row,index)=>{if(row.length!==5)throw new Error(`CSV line ${index+2}: expected five columns.`);return {team_name:row[0],team_code:row[1].trim().toUpperCase(),player_name:row[2],jersey_number:row[3],position:row[4].toUpperCase()};}).filter(row=>Object.values(row).some(value=>value.trim()));
+      setBulkRows(rows.length?rows:[{team_name:'',team_code:'',player_name:'',jersey_number:'',position:''}]);
+    }catch(error){setBulkRows([{team_name:'',team_code:'',player_name:'',jersey_number:'',position:''}]);setRulesError(error instanceof Error?error.message:'Unable to read the selected CSV file.');}
   }
   async function bulkRegister(){
     if(!activeCompetition)return;
@@ -349,22 +349,33 @@ export function Competition() {
       if(rows.length>2000)throw new Error('Import a maximum of 2,000 rows at a time.');
       const usedJerseys=new Set<string>();const usedPlayers=new Set<string>();
       const payload=rows.map((row,index)=>{
-        const line=index+1;const team_name=row.team_name.trim();const player_name=row.player_name.trim();const jersey=row.jersey_number.trim();const position=row.position.trim().toUpperCase();
-        if(!team_name||!player_name||!jersey||!position)throw new Error(`CSV row ${line}: all four fields are required.`);
+        const line=index+1;const team_name=row.team_name.trim();const team_code=row.team_code.trim().toUpperCase();const player_name=row.player_name.trim();const jersey=row.jersey_number.trim();const position=row.position.trim().toUpperCase();
+        if(!team_name||!team_code||!player_name||!jersey||!position)throw new Error(`CSV row ${line}: all five fields are required.`);
+        if(!/^[A-Z0-9_-]{1,10}$/.test(team_code))throw new Error(`CSV row ${line}: team code must be 1–10 letters, numbers, hyphens, or underscores.`);
         if(!/^(0|[1-9][0-9]?)$/.test(jersey))throw new Error(`CSV row ${line}: jersey number must be 0–99.`);
         if(!['PG','SG','SF','PF','C'].includes(position))throw new Error(`CSV row ${line}: position must be PG, SG, SF, PF, or C.`);
-        const jerseyKey=`${team_name.toLowerCase()}|${jersey}`;const playerKey=`${team_name.toLowerCase()}|${player_name.toLowerCase()}`;
+        const jerseyKey=`${team_code}|${jersey}`;const playerKey=`${team_code}|${player_name.toLowerCase()}`;
         if(usedJerseys.has(jerseyKey))throw new Error(`CSV row ${line}: jersey #${jersey} is duplicated for ${team_name}.`);
         if(usedPlayers.has(playerKey))throw new Error(`CSV row ${line}: player ${player_name} appears twice for ${team_name}.`);
         usedJerseys.add(jerseyKey);usedPlayers.add(playerKey);
-        return {team_name,player_name,jersey_number:Number(jersey),position};
+        return {team_name,team_code,player_name,jersey_number:Number(jersey),position};
       });
+      const workspace=await getWorkspace();
+      const codeNames=new Map<string,string>();const nameCodes=new Map<string,string>();for(const row of payload){const oldName=codeNames.get(row.team_code);if(oldName&&oldName.toLowerCase()!==row.team_name.toLowerCase())throw new Error(`Team code ${row.team_code} is used for more than one team name.`);const oldCode=nameCodes.get(row.team_name.toLowerCase());if(oldCode&&oldCode!==row.team_code)throw new Error(`Team ${row.team_name} has more than one team code.`);codeNames.set(row.team_code,row.team_name);nameCodes.set(row.team_name.toLowerCase(),row.team_code);}
+      const teamsToSave=[...new Map<string,{name:string;code:string}>(payload.map(row=>[row.team_code,{name:row.team_name,code:row.team_code}] as const)).values()];
+      for(const team of teamsToSave){
+        const {data:byCode,error:lookupError}=await supabase.from('teams').select('id,name,code').eq('organization_id',workspace.id).eq('code',team.code).maybeSingle();
+        if(lookupError)throw lookupError;
+        if(byCode){if(byCode.name.toLowerCase()!==team.name.toLowerCase())throw new Error(`Team code ${team.code} is already assigned to ${byCode.name}.`);continue;}
+        const {data:byName,error:nameError}=await supabase.from('teams').select('id,code').eq('organization_id',workspace.id).ilike('name',team.name).maybeSingle();if(nameError)throw nameError;
+        if(byName){const {error:updateError}=await supabase.from('teams').update({code:team.code}).eq('id',byName.id).eq('organization_id',workspace.id);if(updateError)throw updateError;}else{const {error:insertError}=await supabase.from('teams').insert({organization_id:workspace.id,name:team.name,code:team.code,active:true});if(insertError)throw insertError;}
+      }
       const {data,error}=await supabase.rpc('bulk_import_competition_roster',{p_competition_id:activeCompetition.id,p_rows:payload});
       if(error)throw error;
       await Promise.all([reloadRegistrations(),teamsData.reload(),playersData.reload()]);
       const result=data as {teams_created?:number;players_created?:number;assignments?:number}|null;
       setImportSuccess({assignments:result?.assignments??rows.length,teamsCreated:result?.teams_created??0,playersCreated:result?.players_created??0});
-      setBulkRows([{team_name:'',player_name:'',jersey_number:'',position:''}]);setCsvFileName('');
+      setBulkRows([{team_name:'',team_code:'',player_name:'',jersey_number:'',position:''}]);setCsvFileName('');
     }catch(e){setImportFailure(describeBulkImportError(e));}
     finally{setBulkBusy(false);}
   }
@@ -507,19 +518,20 @@ export function Competition() {
             <input ref={csvInputRef} aria-label="Choose team and player CSV" type="file" accept=".csv,text/csv" hidden disabled={activeCompetition.status!=='APPROVED'} onChange={e=>{const file=e.target.files?.[0];if(file)void loadBulkCsv(file);e.currentTarget.value='';}}/>
             <Button className="sr-compact-action" disabled={activeCompetition.status!=='APPROVED'} onClick={()=>csvInputRef.current?.click()}><Upload size={14}/>Upload CSV</Button>
             {csvFileName&&<span className="sr-muted" title={csvFileName}>{csvFileName}</span>}
-            <span className="sr-muted">Columns: team, player, jersey #, position</span>
-            <Button className="sr-compact-action" onClick={()=>{const content='team_name,player_name,jersey_number,position\nNorth Falcons,Alex Cruz,7,PG\nNorth Falcons,John Reyes,12,SG\n';const blob=new Blob([content],{type:'text/csv'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='competition_registration_template.csv';a.click();URL.revokeObjectURL(url);}}><Download size={14}/>Template</Button>
-            <Button className="sr-compact-action" disabled={activeCompetition.status!=='APPROVED'} onClick={()=>setBulkRows(rows=>[...rows,{team_name:'',player_name:'',jersey_number:'',position:''}])}><Plus size={14}/>Add row</Button>
+            <span className="sr-muted">Columns: team, code (max 10), player, jersey #, position</span>
+            <Button className="sr-compact-action" onClick={()=>{const content='team_name,team_code,player_name,jersey_number,position\nNorth Falcons,NF,Alex Cruz,7,PG\nNorth Falcons,NF,John Reyes,12,SG\n';const blob=new Blob([content],{type:'text/csv'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='competition_registration_template.csv';a.click();URL.revokeObjectURL(url);}}><Download size={14}/>Template</Button>
+            <Button className="sr-compact-action" disabled={activeCompetition.status!=='APPROVED'} onClick={()=>setBulkRows(rows=>[...rows,{team_name:'',team_code:'',player_name:'',jersey_number:'',position:''}])}><Plus size={14}/>Add row</Button>
           </div>
-          <div className="table-wrap" style={{marginTop:10}}><table className="sr-roster sr-import-table"><thead><tr><th>TEAM NAME</th><th>PLAYER NAME</th><th>JERSEY #</th><th>POSITION</th><th aria-label="Row actions"/></tr></thead><tbody>{bulkRows.map((row,index)=><tr key={index}>
+          <div className="table-wrap" style={{marginTop:10}}><table className="sr-roster sr-import-table"><thead><tr><th>TEAM NAME</th><th>TEAM CODE</th><th>PLAYER NAME</th><th>JERSEY #</th><th>POSITION</th><th aria-label="Row actions"/></tr></thead><tbody>{bulkRows.map((row,index)=><tr key={index}>
             <td><input aria-label={`Row ${index+1} team name`} value={row.team_name} disabled={activeCompetition.status!=='APPROVED'} onChange={e=>setBulkRows(rows=>rows.map((item,i)=>i===index?{...item,team_name:e.target.value}:item))}/></td>
+            <td><input aria-label={`Row ${index+1} team code`} value={row.team_code} maxLength={10} pattern="[A-Za-z0-9_-]{1,10}" disabled={activeCompetition.status!=='APPROVED'} onChange={e=>setBulkRows(rows=>rows.map((item,i)=>i===index?{...item,team_code:e.target.value.toUpperCase()}:item))}/></td>
             <td><input aria-label={`Row ${index+1} player name`} value={row.player_name} disabled={activeCompetition.status!=='APPROVED'} onChange={e=>setBulkRows(rows=>rows.map((item,i)=>i===index?{...item,player_name:e.target.value}:item))}/></td>
             <td><input aria-label={`Row ${index+1} jersey number`} type="number" min="0" max="99" value={row.jersey_number} disabled={activeCompetition.status!=='APPROVED'} onChange={e=>setBulkRows(rows=>rows.map((item,i)=>i===index?{...item,jersey_number:e.target.value}:item))}/></td>
             <td><select aria-label={`Row ${index+1} position`} value={row.position} disabled={activeCompetition.status!=='APPROVED'} onChange={e=>setBulkRows(rows=>rows.map((item,i)=>i===index?{...item,position:e.target.value}:item))}><option value="">Select</option>{['PG','SG','SF','PF','C'].map(position=><option key={position} value={position}>{position}</option>)}</select></td>
-            <td><button type="button" className="sr-button sr-row-remove" aria-label={`Remove row ${index+1}`} disabled={activeCompetition.status!=='APPROVED'||bulkBusy} onClick={()=>setBulkRows(rows=>rows.length===1?[{team_name:'',player_name:'',jersey_number:'',position:''}]:rows.filter((_,i)=>i!==index))}>Remove</button></td>
+            <td><button type="button" className="sr-button sr-row-remove" aria-label={`Remove row ${index+1}`} disabled={activeCompetition.status!=='APPROVED'||bulkBusy} onClick={()=>setBulkRows(rows=>rows.length===1?[{team_name:'',team_code:'',player_name:'',jersey_number:'',position:''}]:rows.filter((_,i)=>i!==index))}>Remove</button></td>
           </tr>)}</tbody></table></div>
           <div className="sr-head" style={{marginTop:12}}><div className="sr-muted">{bulkRows.filter(row=>Object.values(row).some(value=>value.trim())).length} rows ready to validate</div><div className="sr-import-toolbar"><Button className="sr-compact-action" disabled={activeCompetition.status!=='APPROVED'||bulkBusy||!bulkRows.some(row=>Object.values(row).some(value=>value.trim()))} onClick={()=>void bulkRegister()}><Upload size={14}/>{bulkBusy?'Importing…':'Validate & import'}</Button></div></div>
-          <div className="sr-muted" style={{marginTop:8}}>Jersey number (0–99) and position are required. Logos and player photos can be added in Team and Player management.</div>
+          <div className="sr-muted" style={{marginTop:8}}>Team code (1–10 characters), jersey number (0–99), and position are required. Logos and player photos can be added in Team and Player management.</div>
         </div>}
         {registrationTab==='Registration'&&<div className="sr-card">
           <div className="sr-head"><div><h3 style={{margin:'0 0 5px'}}>Teams, players & fixtures</h3><div className="sr-muted">Register participants, validate eligibility and review generated matches.</div></div><Pill tone={activeCompetition.status==='APPROVED'?'soft-green':'neutral'}>{activeCompetition.status.replaceAll('_',' ')}</Pill></div>
