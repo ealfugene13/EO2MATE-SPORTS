@@ -11,6 +11,7 @@ import { DataState, useWorkspaceRows } from '../lib/workspaceData';
 import { api } from '../lib/api';
 import { supabase } from '../lib/supabase';
 import { getWorkspace } from '../lib/workspaceData';
+import { startPlayerPhotoUpload, usePlayerPhotoUpload } from '../lib/playerPhotoUploads';
 import { listQueuedGameEvents, queueGameEvent, removeQueuedGameEvent, setQueuedGameEventError, type QueuedGameEvent } from '../lib/offlineGameEvents';
 
 export async function getBasketballRuleDefaults(): Promise<BasketballRules> {
@@ -376,14 +377,10 @@ export function PlayerDetails({player,onBack}:{player:DirectoryRow;onBack:()=>vo
     setUploading(true);setPhotoError('');
     try{
       const workspace=await getWorkspace();
-      const safeName=file.name.toLowerCase().replace(/[^a-z0-9._-]/g,'-');
-      const path=`${workspace.id}/${player.id}/${crypto.randomUUID()}-${safeName}`;
-      const {error:uploadError}=await supabase.storage.from('player-photos').upload(path,file,{cacheControl:'3600',upsert:false,contentType:file.type});
-      if(uploadError)throw uploadError;
-      const {error:updateError}=await supabase.from('players').update({photo_path:path}).eq('id',player.id).eq('organization_id',workspace.id);
-      if(updateError){await supabase.storage.from('player-photos').remove([path]);throw updateError;}
-      setPhotoPath(path);
-      // Old photo is retained to avoid breaking other references; cleanup can be handled separately.
+      const result=await startPlayerPhotoUpload(workspace.id,[{file,playerId:player.id}],false);
+      const item=result.items[0];
+      if(item.status!=='saved'||!item.path)throw new Error(item.error??'Photo upload stopped.');
+      setPhotoPath(item.path);
     }catch(e){setPhotoError(e instanceof Error?e.message:'Photo upload failed.');}
     finally{setUploading(false);}
   }
@@ -414,7 +411,7 @@ export function PlayerDetails({player,onBack}:{player:DirectoryRow;onBack:()=>vo
   </>;
 }
 
-export function BulkPlayerPhotoUpload({onUploaded}:{onUploaded:()=>void}) {
+export function BulkPlayerPhotoUpload() {
   type PlayerOption={id:string;first_name:string;last_name:string;photo_path:string|null;active:boolean};
   type TeamOption={id:string;name:string;code:string|null;active:boolean};
   type RosterOption={id:string;team_id:string;player_id:string;jersey_number:number|null;status:string};
@@ -422,15 +419,26 @@ export function BulkPlayerPhotoUpload({onUploaded}:{onUploaded:()=>void}) {
   const players=useWorkspaceRows<PlayerOption>('players','id,first_name,last_name,photo_path,active,created_at');
   const teams=useWorkspaceRows<TeamOption>('teams','id,name,code,active,created_at');
   const rosters=useWorkspaceRows<RosterOption>('rosters','id,team_id,player_id,jersey_number,status,created_at');
-  const [assignments,setAssignments]=useState<Assignment[]>([]);const [saving,setSaving]=useState(false);const [progress,setProgress]=useState('');const [error,setError]=useState('');const [notice,setNotice]=useState('');const [inputKey,setInputKey]=useState(0);
+  const [assignments,setAssignments]=useState<Assignment[]>([]);const [saving,setSaving]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');const [inputKey,setInputKey]=useState(0);
   type MappedRoster={id:string;team_id:string;player_id:string;jersey_number:number|null;status:string;player:PlayerOption;team:TeamOption};
   const mappedRosters=rosters.rows.filter(row=>row.status?.trim().toUpperCase()==='ACTIVE').map(row=>{const player=players.rows.find(item=>item.id===row.player_id&&item.active);const team=teams.rows.find(item=>item.id===row.team_id&&item.active);return player&&team?{...row,player,team}:null;}).filter(Boolean) as MappedRoster[];
   const activeRosters=mappedRosters.filter(row=>row.jersey_number!==null);const selectableRosters=mappedRosters;
-  function suggestedPlayer(file:File){const stem=file.name.replace(/\.[^.]+$/,'').toUpperCase();const found=activeRosters.filter(row=>{const code=row.team.code?.trim().toUpperCase();if(!code||!stem.startsWith(`${code}_`))return false;const suffix=stem.slice(code.length+1);const match=suffix.match(/^(\d{1,2})(?:$|[_-])/);return Boolean(match)&&Number(match?.[1])===Number(row.jersey_number);});const matchedPlayers=[...new Set(found.map(row=>row.player_id))];return matchedPlayers.length===1?matchedPlayers[0]:'';}
+  function suggestedPlayer(file:File){const stem=file.name.replace(/\.[^.]+$/,'').trim().toUpperCase();const found=activeRosters.filter(row=>{const code=row.team.code?.trim().toUpperCase()??'';const words=row.team.name.trim().split(/\s+/).filter(Boolean);const initials=words.length>1?words.map(word=>word[0]).join('').toUpperCase():'';const aliases=[...new Set([code,initials].filter(Boolean))].sort((a,b)=>b.length-a.length);const alias=aliases.find(value=>stem.startsWith(`${value}_`)||stem.startsWith(`${value}-`));if(!alias)return false;const suffix=stem.slice(alias.length+1);const match=suffix.match(/^(\d{1,2})(?:$|[_-])/);return Boolean(match)&&Number(match?.[1])===Number(row.jersey_number);});const matchedPlayers=[...new Set(found.map(row=>row.player_id))];return matchedPlayers.length===1?matchedPlayers[0]:'';}
   function chooseFiles(files:FileList|null){const selected=Array.from(files??[]);setAssignments(selected.map(file=>({file,playerId:suggestedPlayer(file)})));setError('');setNotice('');}
   const assigned=assignments.map(row=>row.playerId).filter(Boolean);const duplicate=assigned.some((id,index)=>assigned.indexOf(id)!==index);const invalid=assignments.some(row=>!supportedImageTypes.has(row.file.type)||row.file.size>5*1024*1024);
-  async function upload(){setSaving(true);setProgress('');setError('');setNotice('');let uploaded=0;try{const workspace=await getWorkspace();for(let index=0;index<assignments.length;index++){const {file,playerId}=assignments[index];if(!playerId)throw new Error(`Assign a player to ${file.name}.`);if(!supportedImageTypes.has(file.type)||file.size>5*1024*1024)throw new Error(`${file.name} must be a JPG, PNG, WebP, or GIF smaller than 5 MB.`);setProgress(`Uploading ${index+1} of ${assignments.length}…`);const safeName=file.name.toLowerCase().replace(/[^a-z0-9._-]/g,'-');const path=`${workspace.id}/${playerId}/${crypto.randomUUID()}-${safeName}`;const {error:uploadError}=await supabase.storage.from('player-photos').upload(path,file,{cacheControl:'3600',upsert:false,contentType:file.type});if(uploadError)throw uploadError;const oldPath=players.rows.find(row=>row.id===playerId)?.photo_path;const {error:updateError}=await supabase.from('players').update({photo_path:path}).eq('id',playerId).eq('organization_id',workspace.id);if(updateError){await supabase.storage.from('player-photos').remove([path]);throw updateError;}if(oldPath?.startsWith(`${workspace.id}/`))await supabase.storage.from('player-photos').remove([oldPath]);uploaded++;}setNotice(`${uploaded} player photo${uploaded===1?'':'s'} uploaded and assigned.`);setAssignments([]);setInputKey(value=>value+1);onUploaded();}catch(e){setError(e instanceof Error?e.message:'Unable to upload player photos.');}finally{setSaving(false);setProgress('');}}
-  return <Panel title="Bulk player photo upload" action={<ImagePlus size={17}/>}><p className="muted">Photo filenames map by team code and jersey number: <b>TEAMCODE_JERSEY.ext</b> (for example, NF_12.jpg). Unmatched files can be assigned manually.</p><label className="button secondary" style={{display:'inline-flex',width:'fit-content',cursor:teams.loading||players.loading||rosters.loading?'not-allowed':'pointer',opacity:(teams.loading||players.loading||rosters.loading)?0.6:1}}><Upload size={15}/>Choose images<input key={inputKey} type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden disabled={teams.loading||players.loading||rosters.loading||!teams.rows.length} onChange={event=>chooseFiles(event.target.files)}/></label>{teams.loading&&<div className="rule-help">Loading teams…</div>}{players.loading&&<div className="rule-help">Loading players…</div>}{rosters.loading&&<div className="rule-help">Loading roster numbers…</div>}{teams.error&&<div className="form-error">{teams.error}</div>}{players.error&&<div className="form-error">{players.error}</div>}{rosters.error&&<div className="form-error">{rosters.error}</div>}{assignments.length>0&&<div className="table-wrap" style={{marginTop:12}}><table><thead><tr><th>IMAGE FILE</th><th>TEAM / PLAYER</th><th>SIZE</th></tr></thead><tbody>{assignments.map((row,index)=><tr key={`${row.file.name}-${index}`}><td>{row.file.name}</td><td><select aria-label={`Assign ${row.file.name} to player`} value={row.playerId} onChange={event=>setAssignments(current=>current.map((item,rowIndex)=>rowIndex===index?{...item,playerId:event.target.value}:item))}><option value="">{suggestedPlayer(row.file)?'Choose player':'No unique code/jersey match — choose player'}</option>{selectableRosters.map(roster=><option key={roster.id} value={roster.player_id}>{roster.team.code||'NO CODE'} · {roster.team.name} · #{roster.jersey_number??'—'} · {roster.player.first_name} {roster.player.last_name}</option>)}</select></td><td>{(row.file.size/1024).toFixed(0)} KB</td></tr>)}</tbody></table></div>}{duplicate&&<div className="form-error">Choose a different player for each image.</div>}{invalid&&<div className="form-error">Images must be supported and under 5 MB each.</div>}{error&&<div className="form-error" role="alert">{error}</div>}{notice&&<div className="success-banner"><CheckCircle2 size={17}/>{notice}</div>}{progress&&<div className="rule-help">{progress}</div>}{assignments.length>0&&<div className="form-footer"><span className="muted">Private player photos · maximum 5 MB each</span><Button variant="primary" onClick={()=>void upload()} disabled={saving||duplicate||invalid||assignments.some(row=>!row.playerId)||players.loading||rosters.loading}>{saving?'Uploading…':'Upload and assign'}</Button></div>}</Panel>;
+  const job=usePlayerPhotoUpload();
+  const running=job?.status==='running';
+  async function upload(){
+    setSaving(true);setError('');setNotice('');
+    try{
+      const workspace=await getWorkspace();
+      const inputs=assignments.map(({file,playerId})=>({file,playerId,oldPath:players.rows.find(row=>row.id===playerId)?.photo_path}));
+      void startPlayerPhotoUpload(workspace.id,inputs);
+      setAssignments([]);setInputKey(value=>value+1);
+    }catch(e){setError(e instanceof Error?e.message:'Unable to start player photo upload.');}
+    finally{setSaving(false);}
+  }
+  return <Panel title="Bulk player photo upload" action={<ImagePlus size={17}/>}><p className="muted">Photo filenames map by team code and jersey number: <b>TEAMCODE_JERSEY.ext</b> (for example, NF_12.jpg). Unmatched files can be assigned manually.</p><label className="button secondary" style={{display:'inline-flex',width:'fit-content',cursor:teams.loading||players.loading||rosters.loading?'not-allowed':'pointer',opacity:(teams.loading||players.loading||rosters.loading)?0.6:1}}><Upload size={15}/>Choose images<input key={inputKey} type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden disabled={teams.loading||players.loading||rosters.loading||!teams.rows.length} onChange={event=>chooseFiles(event.target.files)}/></label>{teams.loading&&<div className="rule-help">Loading teams…</div>}{players.loading&&<div className="rule-help">Loading players…</div>}{rosters.loading&&<div className="rule-help">Loading roster numbers…</div>}{teams.error&&<div className="form-error">{teams.error}</div>}{players.error&&<div className="form-error">{players.error}</div>}{rosters.error&&<div className="form-error">{rosters.error}</div>}{assignments.length>0&&<div className="table-wrap" style={{marginTop:12}}><table><thead><tr><th>IMAGE FILE</th><th>TEAM / PLAYER</th><th>SIZE</th></tr></thead><tbody>{assignments.map((row,index)=><tr key={`${row.file.name}-${index}`}><td>{row.file.name}</td><td><select aria-label={`Assign ${row.file.name} to player`} value={row.playerId} onChange={event=>setAssignments(current=>current.map((item,rowIndex)=>rowIndex===index?{...item,playerId:event.target.value}:item))}><option value="">{suggestedPlayer(row.file)?'Choose player':'No unique code/jersey match — choose player'}</option>{selectableRosters.map(roster=><option key={roster.id} value={roster.player_id}>{roster.team.code||'NO CODE'} · {roster.team.name} · #{roster.jersey_number??'—'} · {roster.player.first_name} {roster.player.last_name}</option>)}</select></td><td>{(row.file.size/1024).toFixed(0)} KB</td></tr>)}</tbody></table></div>}{duplicate&&<div className="form-error">Choose a different player for each image.</div>}{invalid&&<div className="form-error">Images must be supported and under 5 MB each.</div>}{error&&<div className="form-error" role="alert">{error}</div>}{notice&&<div className="success-banner"><CheckCircle2 size={17}/>{notice}</div>}{assignments.length>0&&<div className="form-footer"><span className="muted">Private player photos · maximum 5 MB each</span><Button variant="primary" onClick={()=>void upload()} disabled={saving||running||duplicate||invalid||assignments.some(row=>!row.playerId)||players.loading||rosters.loading}>{saving?'Uploading…':'Upload and assign'}</Button></div>}</Panel>;
 }
 
 export function BulkTeamLogoUpload({onUploaded}:{onUploaded:()=>void}) {

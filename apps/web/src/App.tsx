@@ -7,6 +7,7 @@ import { SupportAdmin } from './pages/SupportAdmin';
 import { RuleProfiles } from './pages/RuleProfiles';
 import { configured, supabase } from './lib/supabase';
 import { getWorkspace } from './lib/workspaceData';
+import { resetPlayerPhotoUploads } from './lib/playerPhotoUploads';
 import ViewerPortal, { type Tab } from './pages/ViewerPortal';
 import {
   Access, Announcements, Competition, Dashboard, GameReview, Games, GenericPage, League,
@@ -20,7 +21,7 @@ export default function App() {
   useEffect(()=>{
     if(!configured)return;
     void supabase.auth.getSession().then(({data})=>{setSignedIn(Boolean(data.session));setSessionReady(true);});
-    const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,session)=>{setSignedIn(Boolean(session));setSessionReady(true);});
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT')resetPlayerPhotoUploads();setSignedIn(Boolean(session));setSessionReady(true);});
     return()=>subscription.unsubscribe();
   },[]);
   return <Routes>
