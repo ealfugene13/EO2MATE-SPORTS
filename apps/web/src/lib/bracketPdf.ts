@@ -176,33 +176,6 @@ export function downloadFullBracketPdf({ competitionName, matches, games, teamNa
     }
   }
 
-  // Group standings determine the seeds. Show these links explicitly before
-  // the knockout tree, even when the qualifying teams are still undecided.
-  const knockoutMatches = matches.filter(match => match.stage_code !== 'GROUP');
-  const knockoutRounds = bracketRounds(knockoutMatches);
-  if (groupMatches.length && knockoutRounds.length) {
-    const seeds = knockoutRounds[0].matches;
-    for (let start = 0; start < seeds.length; start += 8) {
-      const batch = seeds.slice(start, start + 8);
-      const t = header('Qualification', `First knockout round  /  Matches ${start + 1}-${start + batch.length}  /  Group seeds to match slots`);
-      t.text(M, 111, 'GROUP SEEDS', 12, true, muted);
-      t.text(693, 111, 'KNOCKOUT MATCHES', 12, true, muted);
-      batch.forEach((match, index) => {
-        const y = 140 + index * 84;
-        for (const side of ['home', 'away'] as const) {
-          const offset = side === 'home' ? 4 : 39;
-          const seed = groupSeedLabel(match.slot_no, side, qualifiersPerGroup) ?? 'Qualifier';
-          t.elbow(498, y + offset + 14.5, 693, y + (side === 'home' ? 28 : 42), teal, side === 'home' ? 0.35 : 0.65);
-          t.box(M, y + offset, 450, 29, white, border, 7);
-          t.text(M + 12, y + offset + 7, fit(seed, 55), 12, true, muted);
-        }
-        card(t, match, 693, y, 450, 72, groupSeedLabel(match.slot_no, 'home', qualifiersPerGroup),
-          groupSeedLabel(match.slot_no, 'away', qualifiersPerGroup));
-      });
-      add(t);
-    }
-  }
-
   // Each knockout page contains a complete subtree of up to eight matches
   // across three rounds. The last round repeats on the next page when needed.
   const knockout = bracketRounds(matches.filter(match => match.stage_code !== 'GROUP'));

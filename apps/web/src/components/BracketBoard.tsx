@@ -66,8 +66,7 @@ export function BracketBoard({ matches, games, teamNames, format, qualifiersPerG
     ref.current?.scrollBy({ left: direction * (CARD_W + GAP), behavior: 'smooth' });
   const baseCount = rounds[0]?.matches.length ?? 0;
   const bodyHeight = Math.max(STRIDE, baseCount * STRIDE);
-  const hasSeeds = format === 'GROUP_BRACKET' && groups.length > 0 && rounds.length > 0;
-  const columnX = (index: number) => (index + (hasSeeds ? 1 : 0)) * (CARD_W + GAP);
+  const columnX = (index: number) => index * (CARD_W + GAP);
   const centerY = (index: number, slot: number) => (slot - 0.5) * STRIDE * 2 ** index;
   const width = rounds.length ? columnX(rounds.length - 1) + CARD_W : 0;
 
@@ -102,26 +101,6 @@ export function BracketBoard({ matches, games, teamNames, format, qualifiersPerG
       </div>
       <div className="bb-scroll" ref={knockoutScroll} tabIndex={0} aria-label="Knockout bracket, scroll horizontally">
         <div className="bb-knockout-track" style={{ width, minWidth: width, height: bodyHeight + 68 }}>
-          {hasSeeds && <>
-            <div className="bb-ko-head" style={{ left: 0, width: CARD_W }}>
-              <span>SEEDING</span><b>Group qualifiers</b><small>First knockout round</small>
-            </div>
-            {rounds[0].matches.map(match => {
-              const top = 68 + centerY(0, match.slot_no) - CARD_H / 2;
-              return <div key={match.id} className="bb-seed-wrap">
-                <article className="bb-card bb-positioned" style={{ left: 0, top, width: CARD_W, height: CARD_H }}>
-                  <div className="bb-card-head"><span>Seeds · Match {match.slot_no}</span><span className="bb-status">GROUP</span></div>
-                  {(['home', 'away'] as const).map(side => <div className="bb-side" key={side}>
-                    <span className="bb-avatar">{side === 'home' ? 'H' : 'A'}</span>
-                    <span className="bb-name">{groupSeedLabel(match.slot_no, side, qualifiersPerGroup) ?? 'Qualifier'}</span>
-                  </div>)}
-                </article>
-                <svg className="bb-edge" aria-hidden="true" style={{ left: CARD_W, top: top + 40, width: GAP, height: 55 }}>
-                  <path d={`M 0 12 H ${GAP} M 0 46 H ${GAP}`} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"/>
-                </svg>
-              </div>;
-            })}
-          </>}
           {rounds.map(({ round, matches: roundMatches }, index) => <div key={round}
             className={`bb-ko-head ${index === rounds.length - 1 ? 'bb-final-head' : ''}`} style={{ left: columnX(index), width: CARD_W }}>
             <span>ROUND {round}</span><b>{knockoutRoundName(index, rounds.length)}</b>
