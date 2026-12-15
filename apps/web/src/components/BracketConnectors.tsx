@@ -13,16 +13,18 @@ type Props = {
   qualifiersPerGroup: number;
 };
 
-// This component mounts with the visible bracket, so measurements also run
-// when the user opens Fixtures & bracket after the competition has loaded.
+type Segment = { left: number; top: number; width: number; height: number };
+
+// Each connector is made of small elements in the bracket's scroll canvas.
+// This avoids a single SVG surface as large as the entire tournament.
 export function BracketConnectors({ matches, format, qualifiersPerGroup }: Props) {
-  const svgRef = useRef<SVGSVGElement>(null);
-  const [paths, setPaths] = useState<string[]>([]);
+  const layerRef = useRef<HTMLDivElement>(null);
+  const [segments, setSegments] = useState<Segment[]>([]);
 
   useLayoutEffect(() => {
-    const svg = svgRef.current;
-    const canvas = svg?.parentElement;
-    if (!svg || !canvas) return;
+    const layer = layerRef.current;
+    const canvas = layer?.parentElement;
+    if (!layer || !canvas) return;
 
     let frame = 0;
     let mounted = true;
@@ -36,7 +38,14 @@ export function BracketConnectors({ matches, format, qualifiersPerGroup }: Props
         canvas.querySelectorAll<HTMLElement>('[data-bracket-round][data-bracket-slot]').forEach(card => {
           cards.set(`${card.dataset.bracketRound}:${card.dataset.bracketSlot}`, card);
         });
-        const result: string[] = [];
+        const result: Segment[] = [];
+        const thickness = 2.5;
+        const horizontal = (x1: number, x2: number, y: number) => {
+          if (x2 > x1) result.push({ left: x1, top: y - thickness / 2, width: x2 - x1, height: thickness });
+        };
+        const vertical = (x: number, y1: number, y2: number) => {
+          if (y1 !== y2) result.push({ left: x - thickness / 2, top: Math.min(y1, y2), width: thickness, height: Math.abs(y2 - y1) });
+        };
         const cardFor = (match: Match) => cards.get(`${match.round_no}:${match.slot_no}`);
         const connect = (from: Match, to: Match, side?: 'home' | 'away') => {
           const source = cardFor(from);
@@ -53,22 +62,24 @@ export function BracketConnectors({ matches, format, qualifiersPerGroup }: Props
           const y2 = endpoint.top + endpoint.height / 2 - origin.top;
           if (x2 <= x1) return;
           const middle = (x1 + x2) / 2;
-          result.push(`M ${x1} ${y1} H ${middle} V ${y2} H ${x2}`);
+          horizontal(x1, middle, y1);
+          vertical(middle, y1, y2);
+          horizontal(middle, x2, y2);
         };
 
         const knockout = matches.filter(match => match.stage_code !== 'GROUP');
         const rounds = [...new Set(knockout.map(match => match.round_no))].sort((a, b) => a - b);
         for (let i = 0; i < rounds.length - 1; i++) {
-          const targets = knockout.filter(match => match.round_no === rounds[i + 1]);
+          const targets = new Map(knockout.filter(match => match.round_no === rounds[i + 1]).map(match => [match.slot_no, match]));
           for (const source of knockout.filter(match => match.round_no === rounds[i])) {
-            const target = targets.find(match => match.slot_no === Math.ceil(source.slot_no / 2));
+            const target = targets.get(Math.ceil(source.slot_no / 2));
             if (target) connect(source, target);
           }
         }
 
         if (format === 'GROUP_BRACKET' && rounds.length) {
           const groups = matches.filter(match => match.stage_code === 'GROUP' && match.group_no != null);
-          const targets = knockout.filter(match => match.round_no === rounds[0]);
+          const targets = new Map(knockout.filter(match => match.round_no === rounds[0]).map(match => [match.slot_no, match]));
           for (const groupNo of new Set(groups.map(match => match.group_no!))) {
             const groupMatches = groups.filter(match => match.group_no === groupNo);
             const lastRound = Math.max(...groupMatches.map(match => match.round_no));
@@ -80,12 +91,12 @@ export function BracketConnectors({ matches, format, qualifiersPerGroup }: Props
                 ? [{ slot: pair * 2 + 1, side: 'home' }, { slot: pair * 2 + 2, side: 'away' }]
                 : [{ slot: pair * 2 + 2, side: 'home' }, { slot: pair * 2 + 1, side: 'away' }];
             for (const destination of destinations) {
-              const target = targets.find(match => match.slot_no === destination.slot);
+              const target = targets.get(destination.slot);
               if (target) sources.forEach(source => connect(source, target, destination.side));
             }
           }
         }
-        setPaths(result);
+        setSegments(result);
       });
     };
 
@@ -104,9 +115,10 @@ export function BracketConnectors({ matches, format, qualifiersPerGroup }: Props
   }, [matches, format, qualifiersPerGroup]);
 
   return (
-    <svg ref={svgRef} aria-hidden="true" className="sr-bracket-svg"
-      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 2, pointerEvents: 'none', overflow: 'visible' }}>
-      {paths.map((path, index) => <path key={index} d={path} fill="none" stroke="#7891ad" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />)}
-    </svg>
+    <div ref={layerRef} aria-hidden="true" className="sr-bracket-lines"
+      style={{ position: 'absolute', inset: 0, zIndex: 2, pointerEvents: 'none', overflow: 'visible' }}>
+      {segments.map((segment, index) => <span key={index}
+        style={{ position: 'absolute', display: 'block', background: '#7891ad', borderRadius: 2, ...segment }} />)}
+    </div>
   );
 }

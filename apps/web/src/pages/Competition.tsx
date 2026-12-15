@@ -24,6 +24,20 @@ import { Games } from './Games';
 import { Standings } from './Standings';
 import { RuleProfiles } from './RuleProfiles';
 
+// Supabase limits rows per response. Read every page so later bracket rounds
+// and their scores remain available for large competitions.
+async function fetchAllPages<T>(query: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
+  const data: T[] = [];
+  const pageSize = 500;
+  for (let from = 0; ; from += pageSize) {
+    const page = await query(from, from + pageSize - 1);
+    if (page.error) return { data: null, error: page.error };
+    const rows = page.data ?? [];
+    data.push(...rows);
+    if (rows.length < pageSize) return { data, error: null };
+  }
+}
+
 export function Competition() {
   const [searchParams,setSearchParams] = useSearchParams();
   const requestedCompetitionId = searchParams.get('competition');
@@ -224,8 +238,8 @@ export function Competition() {
     const [t,p,m,games,groupSettings,groupRows]=await Promise.all([
       supabase.from('competition_teams').select('team_id').eq('competition_id',competitionId),
       supabase.from('competition_players').select('team_id,player_id').eq('competition_id',competitionId),
-      supabase.from('competition_matches').select('id,round_no,slot_no,home_team_id,away_team_id,game_id,status,stage_code,group_no').eq('competition_id',competitionId).order('round_no').order('slot_no'),
-      supabase.from('games').select('id,home_team_id,away_team_id,home_score,away_score,status,scheduled_at,venue_id,venue:venues(id,name),home_team:teams!games_home_team_id_fkey(id,name,logo_path),away_team:teams!games_away_team_id_fkey(id,name,logo_path)').eq('competition_id',competitionId).order('scheduled_at',{ascending:true,nullsFirst:false}),
+      fetchAllPages((from,to)=>supabase.from('competition_matches').select('id,round_no,slot_no,home_team_id,away_team_id,game_id,status,stage_code,group_no').eq('competition_id',competitionId).order('round_no').order('slot_no').order('id').range(from,to)),
+      fetchAllPages((from,to)=>supabase.from('games').select('id,home_team_id,away_team_id,home_score,away_score,status,scheduled_at,venue_id,venue:venues(id,name),home_team:teams!games_home_team_id_fkey(id,name,logo_path),away_team:teams!games_away_team_id_fkey(id,name,logo_path)').eq('competition_id',competitionId).order('scheduled_at',{ascending:true,nullsFirst:false}).order('id').range(from,to)),
       supabase.from('competition_group_settings').select('group_count,qualifiers_per_group').eq('competition_id',competitionId).maybeSingle(),
       supabase.from('competition_group_assignments').select('team_id,group_no').eq('competition_id',competitionId),
     ]);
