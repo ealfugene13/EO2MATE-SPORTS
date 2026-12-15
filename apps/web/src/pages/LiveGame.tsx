@@ -14,6 +14,7 @@ import { getWorkspace } from '../lib/workspaceData';
 import { listQueuedGameEvents, queueGameEvent, removeQueuedGameEvent, setQueuedGameEventError, type QueuedGameEvent } from '../lib/offlineGameEvents';
 import { PageTitle, Button, Pill, Panel, TeamLogo } from './shared';
 import { Players } from './Players';
+import { PossessionClocks } from '../components/PossessionClocks';
 
 export function LiveGame() {
   const navigate=useNavigate();
@@ -125,6 +126,7 @@ export function LiveGame() {
     if(['2PT_MADE','3PT_MADE'].includes(event.event_type)){const other=sides.find(side=>side.id!==event.team_id);return other?{teamId:other.id,playerId:null}:current;}
     if(['2PT_MISSED','3PT_MISSED','FT_MISSED','FT_MADE','REBOUND_OFF'].includes(event.event_type))return {teamId:event.team_id,playerId:event.player_id??current?.playerId??null};
     if(event.event_type==='REBOUND_DEF'||event.event_type==='STEAL')return {teamId:event.team_id,playerId:event.player_id};
+    if(['EIGHT_SECOND_VIOLATION','SHOT_CLOCK_VIOLATION'].includes(event.event_type)){const other=sides.find(side=>side.id!==event.team_id);return other?{teamId:other.id,playerId:null}:current;}
     if(event.event_type==='OUT_OF_BOUNDS')return {teamId:event.team_id,playerId:null};
     if(event.event_type==='TURNOVER'){const other=sides.find(side=>side.id!==event.team_id);return other?{teamId:other.id,playerId:null}:current;}
     return current;
@@ -348,6 +350,7 @@ export function LiveGame() {
           <Button className="live-substitute-button" onClick={()=>openSubstitution(side.id)} disabled={!recorderReady||busy} aria-expanded={subConfirmTeam===side.id}><ArrowLeftRight size={16}/>Substitute {index===0?'Home':'Away'}</Button>{renderSubstitutionPanel(side.id)}
         </article>;})}
       </section></Panel>
+      {game.status==='LIVE'&&<PossessionClocks game={game} gameMs={serverClockMs} teams={sides} online={online} enabled={recorderReady&&queuedEvents.length===0} onChange={()=>{void Promise.all([games.reload(true),events.reload(true)]);}}/>}
       <Panel title="Record Action">
         <div className="live-game-management" role="group" aria-label="Clock and game management">
           <Button variant="primary" disabled={!recorderReady||busy||clockRunning||serverClockMs===0||!!activeIncidentId||!!requiredTarget} title={activeIncidentId?'Close the medical incident before resuming.':''} onClick={()=>void applyClockAction('START')}><Play size={15}/>{activeIncidentId?'Waiting for medical clearance':'Start / Resume'}</Button>
