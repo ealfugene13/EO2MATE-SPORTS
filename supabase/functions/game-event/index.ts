@@ -16,7 +16,7 @@ Deno.serve(async request => {
   if (isResponse(auth)) return auth;
   const parsed = schema.safeParse(await readJson(request));
   if (!parsed.success) return json(request, parsed.error.flatten(), 422);
-  const { data, error } = await auth.supabase.rpc('record_game_event', { p_actor: auth.user.id, p_payload: parsed.data });
+  const { data, error } = await auth.supabase.rpc('record_game_event_once', { p_payload: parsed.data });
   if (error) return json(request, { error: error.message }, 400);
   return json(request, data, 201);
 });

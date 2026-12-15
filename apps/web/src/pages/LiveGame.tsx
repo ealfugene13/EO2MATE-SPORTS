@@ -59,7 +59,7 @@ export function LiveGame() {
   const [lineupSetupOpen,setLineupSetupOpen]=useState(false);const [homeStarterIds,setHomeStarterIds]=useState<string[]>([]);const [awayStarterIds,setAwayStarterIds]=useState<string[]>([]);const [homeCoachConfirmed,setHomeCoachConfirmed]=useState(false);const [awayCoachConfirmed,setAwayCoachConfirmed]=useState(false);const lineupPromptedGame=useRef('');
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
   const [emergencyOpen,setEmergencyOpen]=useState(false);const [emergencyType,setEmergencyType]=useState('PLAYER_INJURY');const [emergencyNote,setEmergencyNote]=useState('');const [emergencyNumber,setEmergencyNumber]=useState('911');const [emergencySettings,setEmergencySettings]=useState<MedicalSettings|null>(null);const [emergencyVenue,setEmergencyVenue]=useState<MedicalVenue|null>(null);const [activeIncidentId,setActiveIncidentId]=useState('');const [medicalResumeRequired,setMedicalResumeRequired]=useState(false);const [resumeConfirmOpen,setResumeConfirmOpen]=useState(false);
-  const [queuedEvents,setQueuedEvents]=useState<QueuedGameEvent[]>([]);const [online,setOnline]=useState(()=>navigator.onLine);const [syncAttempt,setSyncAttempt]=useState(0);const syncRunning=useRef(false);
+  const [queuedEvents,setQueuedEvents]=useState<QueuedGameEvent[]>([]);const [online,setOnline]=useState(false);const [connectionState,setConnectionState]=useState<'checking'|'connected'|'unreachable'|'sign-in'>('checking');const [connectionDetail,setConnectionDetail]=useState('');const [syncAttempt,setSyncAttempt]=useState(0);const syncRunning=useRef(false);
   const playableGames=games.rows.filter(row=>row.status!=='DRAFT');
   useEffect(()=>{if(requestedGameId&&playableGames.some(row=>row.id===requestedGameId)){setGameId(requestedGameId);return;}if(!gameId){const preferred=playableGames.find(row=>row.status==='LIVE')??playableGames.find(row=>row.status==='SCHEDULED')??playableGames[0];if(preferred)setGameId(preferred.id);}},[requestedGameId,gameId,playableGames]);
   useEffect(() => {
@@ -67,7 +67,7 @@ export function LiveGame() {
     let alive = true;
     let inFlight = false;
     const refresh = async () => {
-      if (!alive || inFlight || !navigator.onLine) return;
+      if (!alive || inFlight) return;
       inFlight = true;
       try { await Promise.all([games.reload(true), events.reload(true), gameLineups.reload(true)]); }
       finally { inFlight = false; }
@@ -148,7 +148,26 @@ export function LiveGame() {
     if(!game)return;
     if(!clockDirty)setClockText(formatClock(game.clock_running?serverClockMs:game.clock_ms));
   },[game?.id,game?.clock_ms,game?.clock_running,game?.clock_anchor_at,clockNow,clockDirty]);
-  useEffect(()=>{const update=()=>setOnline(navigator.onLine);window.addEventListener('online',update);window.addEventListener('offline',update);return()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};},[]);
+  useEffect(()=>{
+    let alive=true;let pending=false;
+    const check=async()=>{
+      if(pending)return;pending=true;
+      const controller=new AbortController();
+      const timeout=window.setTimeout(()=>controller.abort(),8000);
+      try{
+        const {data,error,status}=await supabase.from('games').select('id').limit(1).abortSignal(controller.signal);
+        if(!alive)return;
+        if(error){const auth=status===401||status===403;setOnline(false);setConnectionState(auth?'sign-in':'unreachable');setConnectionDetail(error.message);}
+        else {setOnline(true);setConnectionState('connected');setConnectionDetail('');}
+      }catch(e){if(alive){setOnline(false);setConnectionState('unreachable');setConnectionDetail(e instanceof Error?e.message:'Connection check failed.');}}
+      finally{window.clearTimeout(timeout);pending=false;}
+    };
+    const retry=()=>{void check();};
+    retry();const timer=window.setInterval(retry,10000);
+    window.addEventListener('online',retry);window.addEventListener('offline',retry);window.addEventListener('focus',retry);
+    window.addEventListener('eo2mate-check-connection',retry);
+    return()=>{alive=false;window.clearInterval(timer);window.removeEventListener('online',retry);window.removeEventListener('offline',retry);window.removeEventListener('focus',retry);window.removeEventListener('eo2mate-check-connection',retry);};
+  },[]);
   useEffect(()=>{if(game?.status!=='LIVE')return;const warnBeforeLeaving=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',warnBeforeLeaving);return()=>window.removeEventListener('beforeunload',warnBeforeLeaving);},[game?.id,game?.status]);
   useEffect(()=>{let active=true;setQueuedEvents([]);if(!gameId)return;void listQueuedGameEvents(gameId).then(rows=>{if(active)setQueuedEvents(rows);}).catch(e=>{if(active)setError(e instanceof Error?e.message:'Unable to load the offline event queue.');});return()=>{active=false;};},[gameId]);
   useEffect(()=>{if(!game)return;if(!sides.some(side=>side.id===selectedTeamId)){const first=lineupFor(game.home_team_id).onCourt[0]??'';setSelectedTeamId(game.home_team_id);setSelectedPlayerId(first);return;}const onCourt=lineupFor(selectedTeamId).onCourt;if(!selectedPlayerId||!onCourt.includes(selectedPlayerId))setSelectedPlayerId(onCourt[0]??'');},[game?.id,game?.home_team_id,game?.away_team_id,selectedTeamId,selectedPlayerId,roster.rows.length,gameRows.length,gameLineups.rows.length]);
@@ -255,8 +274,12 @@ export function LiveGame() {
   const fouledOut=(playerId:string)=>((statValues[playerId]?.fouls??0)>=foulLimit);
   const recorderReady=game?.status==='LIVE'&&!gameDateLocked&&gameLineupsComplete;
   return <>
-    <PageTitle eyebrow="GAME DAY OPERATIONS" title={competitionName?`${competitionName} · Live scoring`:'Live scoring'} subtitle="Select a player, record a play, and manage substitutions from one courtside view." action={<><Pill tone={liveError||queuedEvents.some(row=>row.last_error)?'soft-orange':!online||queuedEvents.length?'soft-orange':'soft-green'}>{liveError?'Database issue':!online?`Offline · ${queuedEvents.length} queued`:queuedEvents.length?`${queuedEvents.length} syncing`:'Connected · synced'}</Pill><Button onClick={()=>{if(game?.status==='LIVE'&&!window.confirm('A live game is open. Refresh game data now? Events already saved on this device remain queued, but you may not be able to continue scoring offline after a full page reload.'))return;void games.reload();void events.reload();void roster.reload();void gameLineups.reload();void competitions.reload();}}><RefreshCw size={15}/>Refresh</Button></>}/>
-    {queuedEvents.some(row=>row.last_error)&&<div className="form-error" role="status">Some saved events are waiting to sync. They remain stored on this device and will retry automatically when the connection is available. The public scoreboard shows server-synced events only.</div>}
+    <PageTitle eyebrow="GAME DAY OPERATIONS" title={competitionName?`${competitionName} · Live scoring`:'Live scoring'} subtitle="Select a player, record a play, and manage substitutions from one courtside view." action={<><Pill tone={liveError||queuedEvents.some(row=>row.last_error)?'soft-orange':!online||queuedEvents.length?'soft-orange':'soft-green'}>{liveError?'Database issue':!online?`${connectionState==='checking'?'Checking':connectionState==='sign-in'?'Sign in required':'Connection unavailable'} · ${queuedEvents.length} queued`:queuedEvents.some(row=>row.last_error)?`Connected · ${queuedEvents.length} awaiting retry`:queuedEvents.length?`Connected · ${queuedEvents.length} syncing`:'Connected · synced'}</Pill><Button onClick={()=>{if(game?.status==='LIVE'&&!window.confirm('A live game is open. Refresh game data now? Events already saved on this device remain queued, but you may not be able to continue scoring offline after a full page reload.'))return;void games.reload();void events.reload();void roster.reload();void gameLineups.reload();void competitions.reload();}}><RefreshCw size={15}/>Refresh</Button></>}/>
+    {(!online&&connectionDetail||queuedEvents.some(row=>row.last_error))&&<div className="form-error" role="status">
+      <div>{!online?connectionDetail:'Saved events are waiting to sync. They remain on this device.'}</div>
+      {queuedEvents.find(row=>row.last_error)?.last_error&&<div>Last sync error: {queuedEvents.find(row=>row.last_error)?.last_error}</div>}
+      <Button onClick={()=>{window.dispatchEvent(new Event('eo2mate-check-connection'));setSyncAttempt(value=>value+1);}}>Retry connection and sync</Button>
+    </div>}
     <DataState loading={games.loading||roster.loading||gameLineups.loading||events.loading||competitions.loading} error={liveError} onRetry={()=>{void games.reload();void roster.reload();void gameLineups.reload();void events.reload();void competitions.reload();}}/>
     {error&&<div className="form-error" role="alert">{error}</div>}{notice&&<div className="success-banner"><CheckCircle2 size={17}/>{notice}</div>}
     <div className="live-game-nav"><Button onClick={()=>navigate('/games')}>← Back to Game List</Button><Link className="button" to={`/games/review?game=${encodeURIComponent(gameId)}`}>Review / Finalize Game</Link></div>
